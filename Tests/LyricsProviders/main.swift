@@ -99,12 +99,14 @@ func download(_ repo: LyricsRepository, _ replies: [ProviderFixture.Reply]) thro
 }
 
 // Playback and downloads read the same provider answer the same way.
-let lrcBody = #"{"name":"Song","instrumental":false,"plainLyrics":"first\nlast"}"#
+// Records must carry the artist credit: every provider verifies a returned
+// record against the query (title + artist) before serving its lyrics.
+let lrcBody = #"{"name":"Song","artistName":"Artist","instrumental":false,"plainLyrics":"first\nlast"}"#
 let result1 = try fetch(lrc, [.http(200, lrcBody)])
 precondition(result1.lines.map(\.content) == ["first"])
 let result2 = try download(lrc, [.http(200, lrcBody)])
 precondition(result2.lines.map(\.content) == ["first"])
-let result3 = try fetch(lrc, [.http(200, #"{"name":"Song","instrumental":true}"#)])
+let result3 = try fetch(lrc, [.http(200, #"{"name":"Song","artistName":"Artist","instrumental":true}"#)])
 precondition(result3.lines.isEmpty)
 
 // Lrclib: a failed request stays "no such song" in playback, as upstream. A
@@ -127,7 +129,7 @@ precondition(result4.lines.map(\.content) == ["keep this line"])
 
 func petitXML(_ text: String) -> String {
     let data = Data(text.utf8).base64EncodedString()
-    return "<response><songs><song><lyricsId>1</lyricsId><title>Song</title><availableLyricsType>1</availableLyricsType><lyricsType>1</lyricsType><lyricsData>\(data)</lyricsData></song></songs></response>"
+    return "<response><songs><song><lyricsId>1</lyricsId><title>Song</title><artist>Artist</artist><availableLyricsType>1</availableLyricsType><lyricsType>1</lyricsType><lyricsData>\(data)</lyricsData></song></songs></response>"
 }
 let xml = petitXML("first\nlast")
 let result5 = try download(petit, [.http(200, xml), .http(200, xml)])
