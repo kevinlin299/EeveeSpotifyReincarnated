@@ -38,7 +38,7 @@ for main_swift in Tests/*/main.swift; do
             lyrics=Sources/EeveeSpotify/Lyrics
             ext=Sources/EeveeSpotify/Shared/Models/Extensions
             extra_sources+=("$lyrics"/Repositories/*.swift "$lyrics"/Models/{Genius,Lrclib,Petit}/*.swift
-                "$lyrics"/Models/{LyricsError,LyricsSearchQuery,LyricsLineDto,LyricsRomanizationStatus,KaraokeLyricsDto}.swift
+                "$lyrics"/Models/{LyricsError,LyricsSearchQuery,LyricsLineDto,LyricsRomanizationStatus,LyricsMatchVerification,KaraokeLyricsDto}.swift
                 "$lyrics"/Models/Settings/LyricsOptions.swift "$lyrics"/Protocols/LyricsRepository.swift
                 "$lyrics"/{LyricsDownloadHTTP,LyricsRequestGate,LyricsUncensorFill}.swift
                 "$ext"/{CharacterSet,Collection,Dictionary}+Extension.swift)
