@@ -20,6 +20,26 @@ This tweak makes Spotify think you have a Premium subscription, granting free li
 - **lrc.red**
 - **LiriQo**
 
+## iOS 15 support (iOS 15.0 – 15.5)
+
+iOS 15 can only run **Spotify 9.0.48** — it is the last Spotify release whose `MinimumOSVersion` is `15.0`. A Spotify 9.2.x IPA cannot be installed on those devices, so the iOS 15 build uses the 9.0.48 binary together with the tweak's existing `lastAvailableiOS15` hook set.
+
+This fork adds an iOS 15 build path on top of upstream:
+
+- `control` declares `firmware (>= 15.0)` instead of `16.1`, so the rootless `.deb` installs on iOS 15 jailbreaks.
+- The tweak still targets iOS 14.0; every iOS 16+/iOS 26 API was already `#available`-guarded, so no source changes were needed for compilation on iOS 15.
+- `Scripts/oracle-audit-ipa.py` detects pre-9.1 Spotify binaries and skips the 9.1+ chokepoint/ad-service audits (those classes do not exist on 9.0.48); the injected-dylib audit still runs.
+- `Scripts/build-injected-ipa.sh` skips the Pixie companion for non-9.2.0/9.2.2 IPAs instead of failing.
+- The **Build iOS 15 IPA (Spotify 9.0.48)** workflow validates the input IPA's `MinimumOSVersion`, injects the tweak, and verifies the finished IPA is floored at iOS 15.
+
+To build an IPA for an iOS 15.5 device:
+
+1. Obtain a decrypted Spotify **9.0.48** IPA and confirm `Payload/Spotify.app/Info.plist` has `MinimumOSVersion` = `15.0`.
+2. On your fork: **Actions** → **Build iOS 15 IPA (Spotify 9.0.48)** → **Run workflow**, paste a direct download URL for that IPA.
+3. Download the artifact and sign it with TrollStore, SideStore or Sideloadly.
+
+What stays unavailable on 9.0.48: the Pixie download manager (9.2.0/9.2.2 only), the 9.1.56+ word-by-word karaoke lyrics (the legacy time-synced lyrics path is used instead), and the iOS 26 Liquid Glass UI.
+
 ## How to build an EeveeSpotify IPA using Github actions
 > [!NOTE]
 > If this your first time, complete following steps before starting:

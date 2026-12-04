@@ -4,6 +4,8 @@ On this page, you'll find a detailed FAQ covering various topics related to Eeve
 
 EeveeSpotify currently supports Spotify version **9.1.68** (the latest version compatible with iOS 16.1+). 
 
+For **iOS 15.0 – 15.5**, use Spotify **9.0.48** (the last iOS 15 release) with the *Build iOS 15 IPA (Spotify 9.0.48)* workflow; the `.deb` in this fork declares `firmware (>= 15.0)` so it installs on iOS 15 jailbreaks as well.
+
 If you are jailbroken, install the latest .deb from the [releases page](https://github.com/jaydenjcpy/EeveeSpotifyReincarnated/releases), along with the latest Spotify from the App Store. After installation, open the EeveeSpotify settings (accessible from your Spotify profile settings) and reset data so it will properly patch Premium features.
 
 For non-jailbroken devices, use the patched IPA files available in the releases. You can install these using:

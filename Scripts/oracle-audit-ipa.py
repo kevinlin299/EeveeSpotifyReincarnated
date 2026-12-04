@@ -23,6 +23,7 @@ import argparse
 import glob
 import io
 import os
+import plistlib
 import re
 import sys
 import time
@@ -175,6 +176,46 @@ def load_binary_and_dylib(path):
 
     off, size = macho_slice(blob)
     return blob[off:off + size], dylib_blob, dylib_entry
+
+
+def ipa_spotify_version(path):
+    """Return the Spotify CFBundleShortVersionString from an IPA, else None."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(4) != b"PK\x03\x04":
+                return None
+    except OSError:
+        return None
+    try:
+        with zipfile.ZipFile(path) as z:
+            entry = next(
+                (
+                    n for n in z.namelist()
+                    if n.startswith("Payload/")
+                    and n.count("/") == 2
+                    and n.endswith(".app/Info.plist")
+                ),
+                None,
+            )
+            if entry is None:
+                return None
+            info = plistlib.loads(z.read(entry))
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return None
+    if not isinstance(info, dict):
+        return None
+    return info.get("CFBundleShortVersionString") or None
+
+
+def precedes_spotify_91(version):
+    """True for Spotify 9.0.x / 8.x, whose binaries predate the 9.1 hook surface."""
+    parts = version.split(".")
+    try:
+        major = int(parts[0])
+        minor = int(parts[1]) if len(parts) > 1 else 0
+    except ValueError:
+        return False
+    return major < 9 or (major == 9 and minor < 1)
 
 
 def extract_binary_symbols(data):
@@ -367,6 +408,15 @@ def main():
 
     data, dylib_blob, dylib_entry = load_binary_and_dylib(args.ipa_or_binary)
     all_strings, ttc_classes = extract_binary_symbols(data)
+
+    # Spotify 9.0.x (the last line that runs on iOS 15) uses a completely
+    # different class surface from 9.1+: the chokepoint targets and ad-service
+    # names Audits 1 and 2 look for simply do not exist there, so auditing them
+    # would fail every legacy iOS 15 IPA. Audit 3 still applies — it verifies
+    # the injected dylib contains the current source's hooks, independent of
+    # the Spotify base version.
+    spotify_version = ipa_spotify_version(args.ipa_or_binary)
+    is_legacy_ios15 = bool(spotify_version) and precedes_spotify_91(spotify_version)
     (
         all_hooked,
         core_chokepoint_targets,
@@ -380,12 +430,13 @@ def main():
         return (target in all_strings) or (mangled is not None and mangled in all_strings)
 
     broken_hooks = []
-    for rel_path, target in core_chokepoint_targets:
-        if isinstance(target, tuple):
-            if not any(in_binary(t) for t in target):
-                broken_hooks.append((rel_path, " or ".join(target)))
-        elif not in_binary(target):
-            broken_hooks.append((rel_path, target))
+    if not is_legacy_ios15:
+        for rel_path, target in core_chokepoint_targets:
+            if isinstance(target, tuple):
+                if not any(in_binary(t) for t in target):
+                    broken_hooks.append((rel_path, " or ".join(target)))
+            elif not in_binary(target):
+                broken_hooks.append((rel_path, target))
 
     active_superset_in_ipa = sum(
         1
@@ -398,15 +449,20 @@ def main():
     )
 
     # Audit 2: Unhooked Ad Services
-    candidate_ad_services = sorted(
-        c for c in ttc_classes
-        if AD_SERVICE_REGEX.search(c) and is_service_class(c)
-    )
-    unhooked_ad_services = [
-        c for c in candidate_ad_services
-        if c not in all_hooked and c not in KNOWN_NON_LOAD_HOOKED_SERVICES
-    ]
-    hooked_ad_services = [c for c in candidate_ad_services if c in all_hooked]
+    if is_legacy_ios15:
+        candidate_ad_services = []
+        unhooked_ad_services = []
+        hooked_ad_services = []
+    else:
+        candidate_ad_services = sorted(
+            c for c in ttc_classes
+            if AD_SERVICE_REGEX.search(c) and is_service_class(c)
+        )
+        unhooked_ad_services = [
+            c for c in candidate_ad_services
+            if c not in all_hooked and c not in KNOWN_NON_LOAD_HOOKED_SERVICES
+        ]
+        hooked_ad_services = [c for c in candidate_ad_services if c in all_hooked]
 
     # Audit 3: Injected Dylib Verification (checks entire cumulative superset + ORACLE markers)
     run_dylib_audit = (
@@ -428,17 +484,23 @@ def main():
         f"[ORACLE-AUDIT] Scanned {len(all_strings):,} strings and "
         f"{len(ttc_classes):,} _TtC classes in {elapsed:.2f}s"
     )
-    print(
-        f"[ORACLE-AUDIT] Audit 1 (Core Chokepoint Targets in Spotify): "
-        f"{len(core_chokepoint_targets) - len(broken_hooks)}/{len(core_chokepoint_targets)} present "
-        f"({active_superset_in_ipa}/{len(cumulative_superset_targets)} cumulative superset targets in this IPA)"
-    )
-    print(
-        f"[ORACLE-AUDIT] Audit 2 (Ad/Upsell Services in Spotify): "
-        f"{len(hooked_ad_services)} hooked, "
-        f"{len(candidate_ad_services) - len(hooked_ad_services) - len(unhooked_ad_services)} "
-        f"exempt, {len(unhooked_ad_services)} unhooked"
-    )
+    if is_legacy_ios15:
+        print(
+            f"[ORACLE-AUDIT] Audit 1/2 skipped: Spotify {spotify_version} is a pre-9.1 "
+            "(iOS 15) build; the 9.1+ chokepoint/ad-service classes do not exist there."
+        )
+    else:
+        print(
+            f"[ORACLE-AUDIT] Audit 1 (Core Chokepoint Targets in Spotify): "
+            f"{len(core_chokepoint_targets) - len(broken_hooks)}/{len(core_chokepoint_targets)} present "
+            f"({active_superset_in_ipa}/{len(cumulative_superset_targets)} cumulative superset targets in this IPA)"
+        )
+        print(
+            f"[ORACLE-AUDIT] Audit 2 (Ad/Upsell Services in Spotify): "
+            f"{len(hooked_ad_services)} hooked, "
+            f"{len(candidate_ad_services) - len(hooked_ad_services) - len(unhooked_ad_services)} "
+            f"exempt, {len(unhooked_ad_services)} unhooked"
+        )
     if run_dylib_audit and not dylib_missing_file:
         print(
             f"[ORACLE-AUDIT] Audit 3 (Injected {dylib_entry}): "

@@ -2,8 +2,8 @@
 # deployment target ("The selected platform is no longer supported by
 # libc++." [-W#warnings]), which fails the build outright. 15.0 compiles
 # cleanly with the unchanged upstream flags below. The package this module
-# ships inside already declares `firmware (>= 16.1)`, so a 14.0 target was
-# never reachable in practice.
+# ships inside declares `firmware (>= 15.0)` (iOS 15.5 builds are supported
+# from Spotify 9.0.48), so 15.0 is the correct floor here as well.
 TARGET := iphone:clang:latest:15.0
 ARCHS := arm64
 

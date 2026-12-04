@@ -52,8 +52,22 @@ BUNDLE_SRC=$(find "$DEB_EXTRACT" -type d -name 'EeveeSpotify.bundle' | head -1)
 FRAMEWORK_SRC=$(find "$DEB_EXTRACT" -type d -name 'EeveeSwiftProtobuf.framework' | head -1)
 [ -n "$DYLIB_SRC" ] || { echo "dylib not in deb"; exit 1; }
 
+# Pixie ships a target profile per Spotify binary; only 9.2.0 and 9.2.2 have
+# one. iOS 15 builds use Spotify 9.0.48, so the companion is simply omitted
+# there (Eevee hides the "Download manager" settings row without it).
+supports_pixie() {
+    case "$SPOT_VERSION" in
+        9.2.0|9.2.2) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 add_pixie() {
     # $1 = IPA path (deb-injected). Adds the Pixie companion and verifies it.
+    if ! supports_pixie; then
+        echo "Pixie download manager supports Spotify 9.2.0 and 9.2.2 only (this IPA is $SPOT_VERSION); skipping."
+        return 0
+    fi
     export PIXIE_TARGET="targets/spotify-$SPOT_VERSION.json"
     python3 NativeDownloads/tools/port/regenerate_headers.py
     python3 NativeDownloads/tools/validate_eevee_9192.py
@@ -89,7 +103,9 @@ if [ "$VARIANT" = "patched" ]; then
     # Read the listing into a variable: `unzip | grep -q` makes unzip die on SIGPIPE,
     # which pipefail reports as a failed pipeline.
     LISTING="$(unzip -l "$OUT")"
-    grep -q 'SpotifyAudioProbe.dylib' <<<"$LISTING" || { echo "ERROR: SpotifyAudioProbe.dylib missing"; exit 1; }
+    if supports_pixie; then
+        grep -q 'SpotifyAudioProbe.dylib' <<<"$LISTING" || { echo "ERROR: SpotifyAudioProbe.dylib missing"; exit 1; }
+    fi
     grep -q 'zxPluginsInject' <<<"$LISTING" || { echo "ERROR: patched IPA missing zxPluginsInject"; exit 1; }
     echo "OK: patched -> $OUT"
     ls -lh "$OUT"
@@ -109,7 +125,9 @@ elif [ "$VARIANT" = "unpatched" ]; then
 
     color "6/6  verify (unpatched)"
     LISTING="$(unzip -l "$OUT")"
-    grep -q 'SpotifyAudioProbe.dylib' <<<"$LISTING" || { echo "ERROR: SpotifyAudioProbe.dylib missing"; exit 1; }
+    if supports_pixie; then
+        grep -q 'SpotifyAudioProbe.dylib' <<<"$LISTING" || { echo "ERROR: SpotifyAudioProbe.dylib missing"; exit 1; }
+    fi
     if grep -q 'zxPluginsInject' <<<"$LISTING"; then
         echo "ERROR: unpatched IPA should NOT contain zxPluginsInject"; exit 1
     fi
