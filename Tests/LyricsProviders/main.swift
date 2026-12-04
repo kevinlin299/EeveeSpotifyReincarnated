@@ -111,13 +111,15 @@ precondition(result3.lines.isEmpty)
 
 // Lrclib: a failed request stays "no such song" in playback, as upstream. A
 // download sees the failure, and only LRCLIB's own 404 is a missing song.
-do { _ = try fetch(lrc, [.http(500, "{}"), .http(500, "{}")]); fatalError("playback failure changed") } catch LyricsError.noSuchSong {}
-do { _ = try download(lrc, [.http(404, "{}"), .http(404, "{}")]); fatalError("missing accepted") } catch LyricsError.noSuchSong {}
-do { _ = try download(lrc, [.http(500, "{}"), .http(500, "{}")]); fatalError("server error accepted") }
+// One reply each: the query's title has no parenthesised suffix, so the
+// stripped-title retry is the same string and getRecord skips it.
+do { _ = try fetch(lrc, [.http(500, "{}")]); fatalError("playback failure changed") } catch LyricsError.noSuchSong {}
+do { _ = try download(lrc, [.http(404, "{}")]); fatalError("missing accepted") } catch LyricsError.noSuchSong {}
+do { _ = try download(lrc, [.http(500, "{}")]); fatalError("server error accepted") }
 catch let error as LyricsProviderHTTPError { precondition(error.status == 500) }
 
 // Offline is a transport error for every provider, not a missing song.
-for (repository, replies) in [(lrc, 2), (petit, 1), (genius, 1), (spicy, 1)] as [(LyricsRepository, Int)] {
+for (repository, replies) in [(lrc, 1), (petit, 1), (genius, 1), (spicy, 1)] as [(LyricsRepository, Int)] {
     do { _ = try download(repository, Array(repeating: .offline, count: replies)); fatalError("offline accepted") }
     catch let error as URLError { precondition(error.code == .notConnectedToInternet) }
 }
