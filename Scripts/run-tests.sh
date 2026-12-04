@@ -112,6 +112,9 @@ for main_swift in Tests/*/main.swift; do
         BundledConfigurationPolicy)
             extra_sources+=("Sources/EeveeSpotify/Premium/Helpers/BundledConfigurationPolicy.swift")
             ;;
+        SettingsBackup)
+            extra_sources+=("Sources/EeveeSpotify/Settings/Models/SettingsBackup.swift")
+            ;;
         VersionHookTarget)
             extra_sources+=("Sources/EeveeSpotify/Shared/Models/VersionHookTarget.swift")
             ;;
