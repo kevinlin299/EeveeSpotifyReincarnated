@@ -41,6 +41,8 @@ for main_swift in Tests/*/main.swift; do
                 "$lyrics"/Models/{LyricsError,LyricsSearchQuery,LyricsLineDto,LyricsRomanizationStatus,KaraokeLyricsDto}.swift
                 # Pure-Foundation helpers the repositories call directly.
                 "$lyrics"/Models/{LyricsIdentity,LyricsMatchVerification,LyricsTranslationVerification,LyricsTranslationAlignment}.swift
+                # KaraokeLyricsDto.lyricsfile(_:timedLines:) is called by LrclibLyricsRepository.
+                "$lyrics"/Models/KaraokeLyricsDto+Lyricsfile.swift
                 "$lyrics"/Models/Settings/LyricsOptions.swift "$lyrics"/Protocols/LyricsRepository.swift
                 "$lyrics"/{LyricsDownloadHTTP,LyricsRequestGate,LyricsUncensorFill}.swift
                 "$ext"/{CharacterSet,Collection,Dictionary}+Extension.swift)
