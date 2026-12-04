@@ -16,6 +16,10 @@ and verifies:
      verifies that every critical hook target and [ORACLE] sink marker from
      Sources/EeveeSpotify/ is compiled into that dylib.
 
+Audits 1 and 2 only apply to Spotify 9.1+; a pre-9.1 IPA (9.0.x, the iOS 15 line)
+is detected automatically and those two audits are skipped, since the classes they
+look for do not exist in that binary. Audit 3 still runs.
+
 Exits with code 0 on pass, 1 on any audit failure.
 """
 
