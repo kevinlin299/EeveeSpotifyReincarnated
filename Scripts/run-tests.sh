@@ -50,6 +50,9 @@ for main_swift in Tests/*/main.swift; do
         LyricsDownloadHTTP)
             extra_sources+=("Sources/EeveeSpotify/Lyrics/LyricsRequestGate.swift"
                 "Sources/EeveeSpotify/Lyrics/LyricsDownloadHTTP.swift"
+                # LyricsDownloadHTTP throws LyricsError.unknownError on timeout;
+                # the suite supplies the .localized test double itself.
+                "Sources/EeveeSpotify/Lyrics/Models/LyricsError.swift"
                 # The download context carries the custom view's lyrics.
                 "Sources/EeveeSpotify/Lyrics/Models/KaraokeLyricsDto.swift")
             ;;
