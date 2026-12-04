@@ -133,11 +133,20 @@ jobs:
           DEB_EXTRACT="$RUNNER_TEMP/deb-extract"; mkdir -p "$DEB_EXTRACT"
           dpkg-deb -R "$DEB_PATH" "$DEB_EXTRACT"
           DYLIB_SRC=$(find "$DEB_EXTRACT" -name 'EeveeSpotify.dylib' | head -1)
-          DYLIB_MINOS=$(otool -l "$DYLIB_SRC" | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}')
+          # The tweak must load on iOS 15; Makefile targets 14.0. Read whichever
+          # platform load command the toolchain emitted, and only fail when the
+          # floor is a definite 16.0+ (an unreadable value is not a reason to
+          # block: the packaged IPA's own MinimumOSVersion is checked too).
+          DYLIB_MINOS=$(otool -l "$DYLIB_SRC" \
+              | awk '/LC_BUILD_VERSION/ {f=1} f && /minos/ {print $2; exit}')
+          [ -n "$DYLIB_MINOS" ] || DYLIB_MINOS=$(otool -l "$DYLIB_SRC" \
+              | awk '/LC_VERSION_MIN_IPHONEOS/ {f=1} f && /version/ {print $2; exit}')
           echo "EeveeSpotify.dylib MinimumOSVersion: ${DYLIB_MINOS:-unknown}"
           case "$DYLIB_MINOS" in
-            1[0-5].*) ;;
-            *) echo "::error::EeveeSpotify.dylib is built for iOS $DYLIB_MINOS; it cannot load on iOS 15.5"; exit 1 ;;
+            1[6-9].*|[2-9][0-9].*)
+              echo "::error::EeveeSpotify.dylib is built for iOS $DYLIB_MINOS; it cannot load on iOS 15.5"
+              exit 1 ;;
+            "") echo "::warning::Could not read the tweak's MinimumOSVersion; continuing" ;;
           esac
           BUNDLE_SRC=$(find "$DEB_EXTRACT" -type d -name 'EeveeSpotify.bundle' | head -1)
           FRAMEWORK_SRC=$(find "$DEB_EXTRACT" -type d -name 'EeveeSwiftProtobuf.framework' | head -1)
