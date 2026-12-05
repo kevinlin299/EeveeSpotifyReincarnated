@@ -383,7 +383,7 @@ class LrclibLyricsRepository: LyricsRepository {
     func getLyrics(_ query: LyricsSearchQuery, options: LyricsOptions) throws -> LyricsDto {
         let song = try getRecord(query)
 
-        if song.instrumental {
+        if song.instrumental == true {
             return LyricsDto(
                 lines: [],
                 timeSynced: false,

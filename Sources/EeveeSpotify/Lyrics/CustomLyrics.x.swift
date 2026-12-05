@@ -313,16 +313,38 @@ private struct PrefetchedLyrics {
     let source: LyricsSource
     let data: Data
 }
+// All prefetch bookkeeping is guarded by this lock: the trigger is
+// SPTPlayerTrack.URI(), which Spotify reads from several threads.
+private let prefetchLock = NSLock()
 private var prefetchedResult: PrefetchedLyrics?
 
-// Track ID currently being prefetched, to avoid duplicate background fetches.
-private var prefetchingTrackId: String?
+// Tracks with a prefetch in flight. A single String here let two alternating
+// tracks evict each other, and Spotify reads the URI of several tracks in a
+// burst, so the evicted one restarted on the next read — hundreds of fetches
+// per song while it played.
+private var prefetchingTrackIds: Set<String> = []
+
+// Tracks whose prefetch failed, and when. Without this, a miss (no lyrics,
+// a 429, a decode error) was retried on the very next URI read, which is tens
+// of times per second: one failure became a request storm, the provider's
+// rate limit escalated, and the app was killed under the load.
+private var prefetchFailedAt: [String: Date] = [:]
+private let prefetchFailureCooldown: TimeInterval = 300
+
+// Upper bound on background fetches; the queue is global, not a fixed pool.
+private let maxConcurrentPrefetches = 3
+
+// Keeps `prefetchFailedAt` from growing with every track ever played.
+private let maxRememberedFailures = 200
 
 /// Drops everything remembered from the previous provider. Call when the lyrics
 /// source changes so the next visit to any track fetches from the new one.
 func invalidateLyricsForSourceChange() {
+    prefetchLock.lock()
     prefetchedResult = nil
-    prefetchingTrackId = nil
+    prefetchingTrackIds.removeAll()
+    prefetchFailedAt.removeAll()
+    prefetchLock.unlock()
     KaraokeLyricsStore.shared.clear()
     writeDebugLog("[Lyrics] provider changed — cleared prefetch and custom lyrics view caches")
 }
@@ -333,20 +355,36 @@ func invalidateLyricsForSourceChange() {
 func prefetchLyricsIfNeeded(trackId: String) {
     let source = UserDefaults.lyricsSource
     guard source.isReplacingLyrics else { return }
+
+    prefetchLock.lock()
     // A waiting result from another provider is stale, not "already done".
     if let waiting = prefetchedResult, waiting.source != source { prefetchedResult = nil }
-    // Already have a result waiting, or already fetching — nothing to do.
-    if prefetchedResult?.trackId == trackId { return }
-    if prefetchingTrackId == trackId { return }
+    // Already have a result waiting, already fetching, or failed recently —
+    // nothing to do. The failure check is what keeps a miss from restarting
+    // on every URI read (see prefetchFailedAt).
+    if prefetchedResult?.trackId == trackId || prefetchingTrackIds.contains(trackId) {
+        prefetchLock.unlock()
+        return
+    }
+    if let failedAt = prefetchFailedAt[trackId],
+       Date().timeIntervalSince(failedAt) < prefetchFailureCooldown {
+        prefetchLock.unlock()
+        return
+    }
+    guard prefetchingTrackIds.count < maxConcurrentPrefetches else {
+        prefetchLock.unlock()
+        return
+    }
+    prefetchingTrackIds.insert(trackId)
+    prefetchLock.unlock()
 
-    prefetchingTrackId = trackId
     writeDebugLog("[Lyrics] prefetch start for \(trackId)")
 
-    DispatchQueue.global(qos: .userInitiated).async {
+    DispatchQueue.global(qos: .utility).async {
         defer {
-            if prefetchingTrackId == trackId {
-                prefetchingTrackId = nil
-            }
+            prefetchLock.lock()
+            prefetchingTrackIds.remove(trackId)
+            prefetchLock.unlock()
         }
         do {
             var lyrics = try loadCustomLyricsForTrackId(trackId)
@@ -380,11 +418,25 @@ func prefetchLyricsIfNeeded(trackId: String) {
             }
 
             if let data = try? lyrics.serializedData() {
+                prefetchLock.lock()
                 prefetchedResult = PrefetchedLyrics(trackId: trackId, source: source, data: data)
+                prefetchFailedAt[trackId] = nil
+                prefetchLock.unlock()
                 writeDebugLog("[Lyrics] prefetch complete for \(trackId)")
             }
         } catch {
-            writeDebugLog("[Lyrics] prefetch failed for \(trackId): \(error)")
+            prefetchLock.lock()
+            prefetchFailedAt[trackId] = Date()
+            if prefetchFailedAt.count > maxRememberedFailures {
+                // Drop the oldest entries; failures only matter for a few
+                // minutes, so which ones survive a prune is irrelevant.
+                for key in prefetchFailedAt.sorted(by: { $0.value < $1.value })
+                    .prefix(prefetchFailedAt.count - maxRememberedFailures).map(\.key) {
+                    prefetchFailedAt[key] = nil
+                }
+            }
+            prefetchLock.unlock()
+            writeDebugLog("[Lyrics] prefetch failed for \(trackId): \(error) (not retrying for \(Int(prefetchFailureCooldown))s)")
         }
     }
 }
@@ -425,9 +477,17 @@ func getLyricsDataForCurrentTrack(_ originalPath: String, originalLyrics: Lyrics
     // Spotify's true original colors (prefetch has no access to `originalLyrics`),
     // so it falls back to static/bg/gray coloring in that case — see the caveat
     // in prefetchLyricsIfNeeded.
-    if let prefetched = prefetchedResult, prefetched.trackId == trackIdentifier,
-       prefetched.source == UserDefaults.lyricsSource {
+    prefetchLock.lock()
+    let prefetchedForThisTrack: PrefetchedLyrics? = {
+        guard let prefetched = prefetchedResult,
+              prefetched.trackId == trackIdentifier,
+              prefetched.source == UserDefaults.lyricsSource else { return nil }
         prefetchedResult = nil
+        return prefetched
+    }()
+    prefetchLock.unlock()
+
+    if let prefetched = prefetchedForThisTrack {
         writeDebugLog("[Lyrics] using prefetched result for \(trackIdentifier)")
         return prefetched.data
     }

@@ -190,18 +190,22 @@ private let pixieStartupLog: Void = {
 }()
 
 struct EeveeSpotify: Tweak {
-    static let version = "7.5.1"
+    static let version = "7.5.2"
     static let buildNumber = "1"
     static let spotifyVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     static let repoSlug = GeneratedConfig.repoSlug
     
-    static var hookTarget: VersionHookTarget {
+    // Cached, not recomputed: every access used to re-read the bundle and log
+    // "Detected Spotify version". Hook classes read this while activating and
+    // several hot paths call it, so the log line alone was written thousands
+    // of times per session (4900 in one captured log).
+    static let hookTarget: VersionHookTarget = {
         let version = spotifyVersion
-        
+
         eeveeLog("[EeveeSpotify] Detected Spotify version: \(version)")
-        
+
         return VersionHookTarget.forSpotifyVersion(version)
-    }
+    }()
     
     // MARK: - Non-fatal hook error handling
     // Orion's default fatalErrors on any failed hook, including DefaultGroup hooks activated before init().

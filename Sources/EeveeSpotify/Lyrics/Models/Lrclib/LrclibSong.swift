@@ -11,7 +11,10 @@ struct LrclibSong: Decodable {
     var duration: Double?
     var plainLyrics: String?
     var syncedLyrics: String?
-    var instrumental: Bool
+    /// Optional: LRCLIB omits the key on some records, and a required field
+    /// made those records fail decoding (logged as "Decode error ... keyNotFound
+    /// instrumental") instead of being served. Absent means not instrumental.
+    var instrumental: Bool?
     /// Whether the record carries per-word timings. They are not in
     /// `syncedLyrics` (always line-level LRC) but in the Lyricsfile
     /// below. Optional because older mirrors may not serve the fields.
