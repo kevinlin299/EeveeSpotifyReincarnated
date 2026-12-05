@@ -98,17 +98,42 @@ jobs:
                       print('patched', path, '->', target)
           EOF
 
-      - name: Re-sign every Mach-O
+      - name: Re-sign every Mach-O, keeping its entitlements
         run: |
-          # ldid -S writes an ad-hoc signature; RootHide accepts it because the
-          # package is installed under .jbroot, not because it is trusted.
+          # ldid -S writes an ad-hoc signature. Signing with bare -S would ALSO
+          # drop the embedded entitlements, and for an app like this that is
+          # fatal: platform-application and no-sandbox are what let it talk to
+          # SpringBoard and launch other apps. Re-signed without them it dies
+          # on launch (SIGKILL by the sandbox, not a crash in the code).
+          #
+          # So: extract the entitlements the binary already carries, then sign
+          # with them. Binaries with none are signed as before.
           find work/root -type f \( -name '*.dylib' -o -perm -u+x \) -print0 \
             | while IFS= read -r -d '' f; do
-                if file "$f" | grep -q 'Mach-O'; then
-                  echo "signing $f"
+                if ! file "$f" | grep -q 'Mach-O'; then continue; fi
+
+                ents="$(mktemp)"
+                if ldid -e "$f" > "$ents" 2>/dev/null && [ -s "$ents" ]; then
+                  echo "signing $f (with entitlements)"
+                  ldid -S"$ents" "$f"
+                else
+                  echo "signing $f (no entitlements)"
                   ldid -S "$f"
                 fi
+                rm -f "$ents"
               done
+
+      - name: Verify entitlements survived
+        run: |
+          # A silently empty signature is the failure mode that only shows up
+          # as "the app opens and closes". Assert the app kept its privileges.
+          APP="work/root/var/jb/Applications/SmartDeck.app/SmartDeck"
+          [ -f "$APP" ] || APP="$(find work/root -name SmartDeck -type f | head -1)"
+          ldid -e "$APP" | tee /tmp/ents.plist
+          grep -q 'platform-application' /tmp/ents.plist \
+            || { echo "::error::app lost platform-application on re-sign; it will be killed on launch"; exit 1; }
+          grep -q 'com.apple.private.security.no-sandbox' /tmp/ents.plist \
+            || { echo "::error::app lost no-sandbox on re-sign"; exit 1; }
 
       - name: Repack
         run: |
