@@ -119,23 +119,26 @@ jobs:
           # Build data.tar.xz with the package contents, control.tar.gz with
           # the metadata, then assemble the ar archive by hand: dpkg-deb wants
           # a fresh control.tar that matches the updated control file.
+          #
+          # format=GNU_FORMAT is required. Python defaults to PAX, whose 'x'
+          # extended headers iOS's dpkg rejects outright ("unsupported PAX tar
+          # header type 'x'"), which makes the package uninstallable even
+          # though it unpacks fine everywhere else.
           target = sys.argv[1]
 
-          def tar_gz(src, out, arc_prefix='./'):
-              with tarfile.open(out, 'w:gz') as t:
-                  for root, dirs, files in os.walk(src):
-                      for name in sorted(dirs) + sorted(files):
-                          full = os.path.join(root, name)
-                          arc = arc_prefix + os.path.relpath(full, src).replace(os.sep, '/')
-                          t.add(full, arcname=arc, recursive=False)
-
-          tar_gz('control', 'control.tar.gz')
-          with tarfile.open('data.tar.xz', 'w:xz') as t:
-              for root, dirs, files in os.walk('root'):
-                  for name in sorted(dirs) + sorted(files):
+          def add_tree(t, src, arc_prefix):
+              for root, dirs, files in os.walk(src):
+                  dirs.sort(); files.sort()
+                  for name in dirs + files:
                       full = os.path.join(root, name)
-                      arc = './' + os.path.relpath(full, 'root').replace(os.sep, '/')
-                      t.add(full, arcname=arc, recursive=False)
+                      arc = arc_prefix + os.path.relpath(full, src).replace(os.sep, '/')
+                      t.add(full, arcname=arc, recursive=False,
+                            format=tarfile.GNU_FORMAT)
+
+          with tarfile.open('control.tar.gz', 'w:gz', format=tarfile.GNU_FORMAT) as t:
+              add_tree(t, 'control', './')
+          with tarfile.open('data.tar.xz', 'w:xz', format=tarfile.GNU_FORMAT) as t:
+              add_tree(t, 'root', './')
 
           members = []
           with open('debian-binary', 'w') as f:
