@@ -1,0 +1,154 @@
+name: Build iOS 15 deb (SmartDeck)
+
+# Takes a .deb built for iOS 16+, lowers its minimum OS to 15.0, and re-signs it.
+# The signature has to be redone because patch-minos.py rewrites load commands;
+# RootHide enforces signatures on every injected image, so an unsigned dylib is
+# simply not loaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      deb_url:
+        description: "Direct download URL of the .deb to adapt"
+        required: true
+        type: string
+      target_ios:
+        description: "New minimum iOS version"
+        default: "15.0"
+        required: true
+        type: string
+
+jobs:
+  adapt:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          brew install dpkg ldid
+          echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
+
+      - name: Download deb
+        run: |
+          mkdir -p work
+          wget "${{ inputs.deb_url }}" --no-verbose -O work/in.deb
+          file work/in.deb
+          ar t work/in.deb
+
+      - name: Extract
+        run: |
+          cd work
+          mkdir -p root control
+          dpkg-deb -x in.deb root
+          dpkg-deb -e in.deb control
+          echo "--- control ---"
+          cat control/control
+
+      - name: Lower minimum OS version
+        run: |
+          python3 Tools/patch-minos.py "${{ inputs.target_ios }}" work/root
+
+      - name: Patch Info.plists
+        run: |
+          python3 - "${{ inputs.target_ios }}" <<'EOF'
+          import plistlib, sys, os
+          target = sys.argv[1].split('.')[0] + '.0'
+          for root, _, files in os.walk('work/root'):
+              for name in files:
+                  if name != 'Info.plist':
+                      continue
+                  path = os.path.join(root, name)
+                  try:
+                      with open(path, 'rb') as f:
+                          info = plistlib.load(f)
+                  except Exception:
+                      continue
+                  if not isinstance(info, dict):
+                      continue
+                  if 'MinimumOSVersion' in info:
+                      info['MinimumOSVersion'] = target
+                      with open(path, 'wb') as f:
+                          plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+                      print('patched', path, '->', target)
+          EOF
+
+      - name: Re-sign every Mach-O
+        run: |
+          # ldid -S writes an ad-hoc signature; RootHide accepts it because the
+          # package is installed under .jbroot, not because it is trusted.
+          find work/root -type f \( -name '*.dylib' -o -perm -u+x \) -print0 \
+            | while IFS= read -r -d '' f; do
+                if file "$f" | grep -q 'Mach-O'; then
+                  echo "signing $f"
+                  ldid -S "$f"
+                fi
+              done
+
+      - name: Repack
+        run: |
+          mkdir -p out
+          cd work
+          python3 - "${{ inputs.target_ios }}" <<'EOF'
+          import io, lzma, tarfile, os, sys, time
+          # Build data.tar.xz with the package contents, control.tar.gz with
+          # the metadata, then assemble the ar archive by hand: dpkg-deb wants
+          # a fresh control.tar that matches the updated control file.
+          target = sys.argv[1]
+
+          def tar_gz(src, out, arc_prefix='./'):
+              with tarfile.open(out, 'w:gz') as t:
+                  for root, dirs, files in os.walk(src):
+                      for name in sorted(dirs) + sorted(files):
+                          full = os.path.join(root, name)
+                          arc = arc_prefix + os.path.relpath(full, src).replace(os.sep, '/')
+                          t.add(full, arcname=arc, recursive=False)
+
+          tar_gz('control', 'control.tar.gz')
+          with tarfile.open('data.tar.xz', 'w:xz') as t:
+              for root, dirs, files in os.walk('root'):
+                  for name in sorted(dirs) + sorted(files):
+                      full = os.path.join(root, name)
+                      arc = './' + os.path.relpath(full, 'root').replace(os.sep, '/')
+                      t.add(full, arcname=arc, recursive=False)
+
+          members = []
+          with open('debian-binary', 'w') as f:
+              f.write('2.0\n')
+          for path in ('debian-binary', 'control.tar.gz', 'data.tar.xz'):
+              data = open(path, 'rb').read()
+              header = ('%-16s%-12s%-6s%-6s%-8s%-10s' % (
+                  path, str(int(time.time())), '0', '0', '100644', str(len(data)))).encode()
+              header += b'\x60\n'
+              members.append(header + data + (b'\n' if len(data) % 2 else b''))
+
+          with open('../out/adapted.deb', 'wb') as f:
+              f.write(b'!<arch>\n')
+              for chunk in members:
+                  f.write(chunk)
+          print('wrote ../out/adapted.deb')
+          EOF
+
+      - name: Verify
+        run: |
+          cd out
+          dpkg-deb --info adapted.deb
+          mkdir -p check && dpkg-deb -x adapted.deb check
+          for f in $(find check -name '*.dylib'); do
+            echo "--- $f"
+            otool -l "$f" | grep -A3 LC_BUILD_VERSION | head -5
+          done
+          # Every Mach-O must still carry a signature.
+          find check -type f | while IFS= read -r f; do
+            if file "$f" | grep -q Mach-O; then
+              otool -l "$f" | grep -q LC_CODE_SIGNATURE || { echo "::error::unsigned: $f"; exit 1; }
+            fi
+          done
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartdeck-ios15-deb
+          path: out/adapted.deb
+          if-no-files-found: error
