@@ -132,8 +132,7 @@ jobs:
                   for name in dirs + files:
                       full = os.path.join(root, name)
                       arc = arc_prefix + os.path.relpath(full, src).replace(os.sep, '/')
-                      t.add(full, arcname=arc, recursive=False,
-                            format=tarfile.GNU_FORMAT)
+                      t.add(full, arcname=arc, recursive=False)
 
           with tarfile.open('control.tar.gz', 'w:gz', format=tarfile.GNU_FORMAT) as t:
               add_tree(t, 'control', './')
@@ -155,6 +154,14 @@ jobs:
               for chunk in members:
                   f.write(chunk)
           print('wrote ../out/adapted.deb')
+
+          # iOS's dpkg rejects PAX extended headers, so assert the archives it
+          # will read are plain ustar/GNU rather than trusting the flag above.
+          for path in ('control.tar.gz', 'data.tar.xz'):
+              with tarfile.open(path) as t:
+                  if any(m.pax_headers for m in t.getmembers()):
+                      raise SystemExit('%s contains PAX headers' % path)
+          print('tar format check passed')
           EOF
 
       - name: Verify
